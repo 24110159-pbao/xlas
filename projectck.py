@@ -7,9 +7,7 @@ import time
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
-# =================================
-# 1. KHOI TAO MEDIAPIPE
-# =================================
+#khơi tạo hand landmarker
 
 MODEL_PATH = "hand_landmarker.task"
 
@@ -30,14 +28,12 @@ detector = vision.HandLandmarker.create_from_options(
     options
 )
 
-# =================================
-# 2. KHOI TAO CAMERA
-# =================================
+#khởi tạo camera
 
 cap = cv2.VideoCapture(0)
 
-WIDTH = 640
-HEIGHT = 480
+WIDTH = 750
+HEIGHT = 640
 
 canvas = np.zeros(
     (HEIGHT, WIDTH, 3),
@@ -49,20 +45,40 @@ brush_size = 6
 
 start_time = time.monotonic()
 
-# =================================
-# 3. KIEM TRA NGON TAY
-# =================================
+SMOOTHING = 0.8
+smooth_x = None
+smooth_y = None
+def smooth_position(x, y):
+    global smooth_x, smooth_y
+    if smooth_x is None:
+        smooth_x = x
+        smooth_y = y
+    else:
+        smooth_x = (
+            SMOOTHING * smooth_x
+            + (1 - SMOOTHING) * x
+        )
+        smooth_y = (
+            SMOOTHING * smooth_y
+            + (1 - SMOOTHING) * y
+        )
 
-def fingers_up(landmarks):
+    return int(smooth_x), int(smooth_y)
+
+#kiểm tra ngón tay nào đang giơ lên
+def fingers_up(landmarks, handedness):
 
     fingers = []
 
-    # Ngon cai: so sanh truc X
-    fingers.append(
-        landmarks[4].x < landmarks[3].x
-    )
+    if handedness == "Right":
+        fingers.append(
+            landmarks[4].x < landmarks[3].x
+        )
+    else:
+        fingers.append(
+            landmarks[4].x > landmarks[3].x
+        )
 
-    # 4 ngon con lai
     tips = [8, 12, 16, 20]
     pips = [6, 10, 14, 18]
 
@@ -72,7 +88,6 @@ def fingers_up(landmarks):
         )
 
     return fingers
-
 
 # =================================
 # 4. VONG LAP CHINH
@@ -111,25 +126,26 @@ while cap.isOpened():
     )
 
     status = "NO HAND"
+    prev_time = time.perf_counter()
 
-    # =================================
-    # 5. XU LY LANDMARK
-    # =================================
+    #xử lý kết quả nhận diện bàn tay
 
     if result.hand_landmarks:
 
         for landmarks in result.hand_landmarks:
 
             # Lay toa do dau ngon tro
-            index_x = int(
-                landmarks[8].x * WIDTH
+            index_x, index_y = smooth_position(
+                int(landmarks[8].x * WIDTH),
+                int(landmarks[8].y * HEIGHT)
             )
 
-            index_y = int(
-                landmarks[8].y * HEIGHT
-            )
+            handedness = result.handedness[0][0].category_name
 
-            fingers = fingers_up(landmarks)
+            fingers = fingers_up(
+                landmarks,
+                handedness
+            )
 
             index_up = fingers[1]
             middle_up = fingers[2]
@@ -148,9 +164,7 @@ while cap.isOpened():
                     -1
                 )
 
-            # =================================
-            # 6. CHE DO VE
-            # =================================
+            #chế độ vẽ
 
             if index_up and not middle_up:
 
@@ -178,9 +192,7 @@ while cap.isOpened():
                 prev_x = index_x
                 prev_y = index_y
 
-            # =================================
-            # 7. CHE DO DI CHUYEN
-            # =================================
+            #chế độ di chuyển
 
             elif index_up and middle_up:
 
@@ -204,14 +216,32 @@ while cap.isOpened():
                 prev_x = None
                 prev_y = None
 
+            #kiếm tra và hiển thị FPS
+            current_time = time.perf_counter()
+
+            fps = 1 / max(
+                current_time - prev_time,
+                1e-6
+            )
+
+            prev_time = current_time
+
+            cv2.putText(
+                frame,
+                f"FPS: {int(fps)}",
+                (20, 80),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 255, 0),
+                2
+            )
+
     else:
 
         prev_x = None
         prev_y = None
 
-    # =================================
-    # 8. HIEN THI
-    # =================================
+    #hiển thị trạng thái và bảng vẽ
 
     cv2.putText(
         frame,
@@ -247,20 +277,6 @@ while cap.isOpened():
             -1
         )
 
-    # Tạo bản sao bảng vẽ để hiển thị
-    display_canvas = canvas.copy()
-
-    # Hiển thị chấm đỏ tại vị trí ngón trỏ
-    if result.hand_landmarks and status in ["DRAWING", "MOVING"]:
-
-        cv2.circle(
-            display_canvas,
-            (index_x, index_y),
-            8,
-            (0, 0, 255),
-            -1
-        )
-
     # Ghép camera và bảng vẽ
     combined = np.hstack((frame, display_canvas))
 
@@ -269,9 +285,7 @@ while cap.isOpened():
         combined
     )
 
-    # =================================
-    # 9. PHIM DIEU KHIEN
-    # =================================
+    #phím tắt để thoát hoặc xóa bảng vẽ
 
     key = cv2.waitKey(1) & 0xFF
 
@@ -285,9 +299,7 @@ while cap.isOpened():
             dtype=np.uint8
         )
 
-# =================================
-# 10. GIAI PHONG
-# =================================
+#giải phóng tài nguyên
 
 cap.release()
 detector.close()
