@@ -19,9 +19,9 @@ options = vision.HandLandmarkerOptions(
     base_options=base_options,
     running_mode=vision.RunningMode.VIDEO,
     num_hands=1,
-    min_hand_detection_confidence=0.6,
-    min_hand_presence_confidence=0.6,
-    min_tracking_confidence=0.6
+    min_hand_detection_confidence=0.8,#Ngưỡng độ tin cậy tối thiểu khi phát hiện bàn tay
+    min_hand_presence_confidence=0.5,#Ngưỡng độ tin cậy tối thiểu để xác định bàn tay thực sự hiện diện trong khung hình
+    min_tracking_confidence=0.5#Ngưỡng độ tin cậy tối thiểu khi theo dõi bàn tay giữa các khung hình.
 )
 
 detector = vision.HandLandmarker.create_from_options(
@@ -41,11 +41,11 @@ canvas = np.zeros(
 )
 
 prev_x, prev_y = None, None
-brush_size = 6
+brush_size = 4
 
 start_time = time.monotonic()
 
-SMOOTHING = 0.8
+SMOOTHING = 0.7
 smooth_x = None
 smooth_y = None
 def smooth_position(x, y):
@@ -89,10 +89,8 @@ def fingers_up(landmarks, handedness):
 
     return fingers
 
-# =================================
-# 4. VONG LAP CHINH
-# =================================
 
+#vong lặp chính để xử lý video từ camera
 while cap.isOpened():
 
     success, frame = cap.read()
@@ -140,6 +138,7 @@ while cap.isOpened():
                 int(landmarks[8].y * HEIGHT)
             )
 
+
             handedness = result.handedness[0][0].category_name
 
             fingers = fingers_up(
@@ -147,10 +146,11 @@ while cap.isOpened():
                 handedness
             )
 
+            thumb_up = fingers[0]
             index_up = fingers[1]
             middle_up = fingers[2]
 
-            # Ve diem moc ban tay
+            # Ve diem vàng trên ban tay
             for lm in landmarks:
 
                 px = int(lm.x * WIDTH)
@@ -165,7 +165,6 @@ while cap.isOpened():
                 )
 
             #chế độ vẽ
-
             if index_up and not middle_up:
 
                 status = "DRAWING"
@@ -208,6 +207,31 @@ while cap.isOpened():
                     (255, 0, 0),
                     -1
                 )
+
+            elif thumb_up and not index_up and not middle_up:
+
+                status = "ERASING"
+
+                cv2.circle(
+                    frame,
+                    (index_x, index_y),
+                    10,
+                    (0, 0, 255),
+                    -1
+                )
+
+                if prev_x is not None:
+
+                    cv2.line(
+                        canvas,
+                        (prev_x, prev_y),
+                        (index_x, index_y),
+                        (0, 0, 0),
+                        brush_size * 6
+                    )
+
+                prev_x = index_x
+                prev_y = index_y
 
             else:
 
@@ -277,8 +301,23 @@ while cap.isOpened():
             -1
         )
 
-    # Ghép camera và bảng vẽ
-    combined = np.hstack((frame, display_canvas))
+    #hiển thị chấm đỏ tại vị trí xóa 
+    if result.hand_landmarks and status in ["ERASING"]:
+
+        cv2.circle(
+            display_canvas,
+            (index_x, index_y),
+            10,
+            (0, 0, 255),
+            -1
+        )
+
+    # Cắt bỏ 100px phía dưới và 50px bên phải của khung hình camera
+    display_frame = frame[0 : HEIGHT - 100, 0 : WIDTH - 50]
+    cropped_canvas = display_canvas[0 : HEIGHT - 100, :WIDTH - 50]
+
+    # Ghép camera đã cắt và bảng vẽ
+    combined = np.hstack((display_frame, cropped_canvas))
 
     cv2.imshow(
         "Japanese Virtual Writing Board",
