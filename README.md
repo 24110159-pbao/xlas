@@ -36,10 +36,21 @@ Yêu cầu máy có webcam.
 ## Xử lý ảnh
 Grayscale → Threshold → Union Contour → Chuẩn hóa 64×64 → Trích đặc trưng
 
-## Train lại mô hình
-```
-python make_dataset.py
-python model.py --mode all
+## Train mô hình
+Chạy trong PowerShell tại thư mục project. Mỗi chế độ sinh dữ liệu trước rồi mới train.
+
+```powershell
+# Hiragana
+python make_dataset.py --mode hiragana
+python model.py --mode hiragana
+
+# Katakana
+python make_dataset.py --mode katakana
+python model.py --mode katakana
+
+# Kanji N5
+python make_dataset.py --mode kanji_n5
+python model.py --mode kanji_n5
 ```
 Khởi động lại app sau khi train.
 
