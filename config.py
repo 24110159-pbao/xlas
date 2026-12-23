@@ -5,10 +5,9 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "models"
 DATA_DIR = BASE_DIR / "data"
-FONT_DIR = BASE_DIR / "assets" / "fonts"
-OUTPUT_DIR = BASE_DIR / "outputs"
+FONT_DIR = BASE_DIR / "assets"
 
-# Model MediaPipe Hand Landmarker (giữ tại thư mục gốc để tương thích projectck.py)
+# Model MediaPipe Hand Landmarker
 HAND_MODEL_PATH = BASE_DIR / "models" / "hand_landmarker.task"
 # Từ điển offline
 DICT_PATH = DATA_DIR / "japanese_dict.json"
@@ -62,7 +61,7 @@ CAMERA_INDEX = 0
 BOARD_WIDTH = 640
 BOARD_HEIGHT = 480
 
-# MediaPipe Hand Landmarker (giữ nguyên thông số từ projectck.py)
+# MediaPipe Hand Landmarker 
 NUM_HANDS = 1
 MIN_HAND_DETECTION_CONFIDENCE = 0.8
 MIN_HAND_PRESENCE_CONFIDENCE = 0.5

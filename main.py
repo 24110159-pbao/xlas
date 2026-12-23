@@ -96,43 +96,25 @@ class CameraWorker(QThread):
                 hand = tracker.detect(frame)
                 cursor = None
 
-                if hand is None:
-                    state = GestureState.NO_HAND
-                    if self._prev_state != GestureState.NO_HAND:
-                        self.canvas.end_stroke()
+                state = hand.state if hand else GestureState.NO_HAND
+
+                if state != self._prev_state:
+                    self.canvas.end_stroke()
+                    if GestureState.ERASING in (state, self._prev_state):
                         self.ema.reset()
+
+                if state in (GestureState.NO_HAND, GestureState.STOP, GestureState.OK):
+                    self.ema.reset()
                 else:
-                    state = hand.state
-
-                    if state != self._prev_state:
-                        self.canvas.end_stroke()
-                        if (
-                            state == GestureState.ERASING
-                            or self._prev_state == GestureState.ERASING
-                            or self._prev_state in (
-                                GestureState.NO_HAND,
-                                GestureState.STOP,
-                                GestureState.OK,
-                            )
-                        ):
-                            self.ema.reset()
-
-                    if state in (GestureState.STOP, GestureState.OK):
-                        self.ema.reset()
-                    else:
-                        raw_x, raw_y = (
-                            hand.thumb_tip_px
-                            if state == GestureState.ERASING
-                            else hand.index_tip_px
-                        )
-                        cursor = self.ema.update(raw_x, raw_y)
-
-                        if state == GestureState.DRAWING:
-                            self.canvas.add_point(cursor[0], cursor[1], "draw")
-                        elif state == GestureState.ERASING:
-                            self.canvas.add_point(cursor[0], cursor[1], "erase")
+                    raw = hand.thumb_tip_px if state == GestureState.ERASING else hand.index_tip_px
+                    cursor = self.ema.update(*raw)
+                    if state == GestureState.DRAWING:
+                        self.canvas.add_point(*cursor, "draw")
+                    elif state == GestureState.ERASING:
+                        self.canvas.add_point(*cursor, "erase")
 
                 self._prev_state = state
+
 
                 if state == GestureState.OK:
                     if self._ok_since is None:

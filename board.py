@@ -73,7 +73,7 @@ class FPSCounter:
 
 
 class EMAFilter:
-    """Làm mượt tọa độ con trỏ bằng EMA, hỗ trợ reset() khi mất tay hoặc đổi cử chỉ."""
+    """Làm mượt tọa độ con trỏ bằng EMA, hỗ trợ reset() khi mất tay hoặc đổi cử chỉ. Công thức St =aSt-1 + (1-a)*Xt"""
 
     def __init__(self, smoothing: float = EMA_SMOOTHING) -> None:
         self.smoothing = smoothing
@@ -95,9 +95,9 @@ class EMAFilter:
 
 
 def fingers_up(landmarks: Sequence, handedness: str) -> List[bool]:
-    """Kiểm tra ngón tay giơ [cái, trỏ, giữa, áp út, út] (giữ logic projectck.py)."""
+    """Kiểm tra ngón tay giơ [cái, trỏ, giữa, áp út, út] dựa trên vị trí landmarks."""
     res = [landmarks[4].x < landmarks[3].x if handedness == "Right" else landmarks[4].x > landmarks[3].x]
-    for tip, pip in ((8, 6), (12, 10), (16, 14), (20, 18)):
+    for tip, pip in ((8, 5), (12, 9), (16, 13), (20, 17)):
         res.append(landmarks[tip].y < landmarks[pip].y)
     return res
 
