@@ -1,0 +1,10 @@
+# Lõi xử lý ảnh, thị giác & học máy cổ điển (100% offline, không CNN/Deep Learning)
+# Lưu ý: chỉ cài MỘT trong hai gói opencv-python hoặc opencv-contrib-python để tránh xung đột.
+opencv-python>=4.8.0
+mediapipe>=0.10.14
+numpy>=1.24.0
+scikit-learn>=1.3.0
+Pillow>=10.0.0
+matplotlib>=3.7.0
+joblib>=1.3.0
+PyQt5>=5.15.9

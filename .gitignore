@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Môi trường ảo
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+
+# Dataset (sinh lại bằng make_dataset.py)
+data/etl/
+
+# Kết quả xuất ra
+outputs/
