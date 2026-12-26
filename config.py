@@ -75,7 +75,7 @@ MAX_JUMP_PX = 80       # xa hơn mức này coi là nhảy
 MIN_POINT_DISTANCE_PX = 2.0
 
 # Cọ vẽ & bảng màu hiển thị (BGR cho OpenCV)
-DEFAULT_BRUSH_SIZE = 10
+DEFAULT_BRUSH_SIZE = 4
 MIN_BRUSH_SIZE = 2
 MAX_BRUSH_SIZE = 32
 ERASER_MULTIPLIER = 4

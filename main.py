@@ -842,7 +842,7 @@ class MainWindow(QMainWindow):
         self.table_mode = mode_id == 1
 
         if self.table_mode:
-            self.size_sl.setValue(5)
+            self.size_sl.setValue(DEFAULT_BRUSH_SIZE)
             self.warn_lbl.setText(
                 "Đã chuyển sang chế độ viết trên bàn."
             )
