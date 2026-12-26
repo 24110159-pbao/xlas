@@ -53,6 +53,7 @@ class CameraWorker(QThread):
     frame_ready = pyqtSignal(np.ndarray, str, float, int)
     error_occurred = pyqtSignal(str)
     ok_confirmed = pyqtSignal()
+    recognition_requested = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -111,12 +112,21 @@ class CameraWorker(QThread):
                 state = hand.state if hand else GestureState.NO_HAND
                 raw_state = hand.raw_state if hand else GestureState.NO_HAND
 
+                if (
+                    state == GestureState.FIST
+                    and self._prev_state != GestureState.FIST
+                ):
+                    self.recognition_requested.emit()
+
                 if state != self._prev_state:
                     self.canvas.end_stroke()
                     if GestureState.ERASING in (state, self._prev_state):
                         self.ema.reset()
 
-                if state in (GestureState.NO_HAND, GestureState.STOP, GestureState.OK):
+                if state in (
+                    GestureState.NO_HAND, GestureState.STOP,
+                    GestureState.OK, GestureState.FIST,
+                ):
                     self.ema.reset()
                     self.canvas.end_stroke()
 
@@ -415,6 +425,7 @@ class MainWindow(QMainWindow):
             lambda msg: self.warn_lbl.setText(f"[Lỗi] {msg}")
         )
         self.cam.ok_confirmed.connect(self._on_confirm)
+        self.cam.recognition_requested.connect(self._on_recognize)
         self.cam.start()
 
     def _build_ui(self) -> None:
