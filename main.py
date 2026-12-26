@@ -34,7 +34,8 @@ from dip_features import (
     extract_features, run_dip_pipeline,
 )
 from model import Prediction, SVMPredictor
-
+from practice import PracticeDialog
+from quiz import QuizDialog
 
 def to_pixmap(img: np.ndarray, w: int, h: int) -> QPixmap:
     rgb = cv2.cvtColor(
@@ -54,6 +55,7 @@ class CameraWorker(QThread):
     error_occurred = pyqtSignal(str)
     ok_confirmed = pyqtSignal()
     recognition_requested = pyqtSignal()
+    clear_requested = pyqtSignal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -65,6 +67,7 @@ class CameraWorker(QThread):
         self.enable_eraser = True
         self._ok_since = None
         self._ok_fired = False
+        self._clear_fired = False
 
     def _smooth(self, point):
         if self.ema.distance(*point) > MAX_JUMP_PX:
@@ -112,6 +115,13 @@ class CameraWorker(QThread):
                 state = hand.state if hand else GestureState.NO_HAND
                 raw_state = hand.raw_state if hand else GestureState.NO_HAND
 
+                if state == GestureState.CLEAR:
+                    if not self._clear_fired:
+                        self._clear_fired = True
+                        self.clear_requested.emit()
+                else:
+                    self._clear_fired = False
+
                 if (
                     state == GestureState.FIST
                     and self._prev_state != GestureState.FIST
@@ -125,7 +135,7 @@ class CameraWorker(QThread):
 
                 if state in (
                     GestureState.NO_HAND, GestureState.STOP,
-                    GestureState.OK, GestureState.FIST,
+                    GestureState.OK, GestureState.FIST, GestureState.CLEAR,
                 ):
                     self.ema.reset()
                     self.canvas.end_stroke()
@@ -154,7 +164,7 @@ class CameraWorker(QThread):
                         self._ok_since = time.monotonic()
                     elif (
                         not self._ok_fired
-                        and time.monotonic() - self._ok_since >= 0.6
+                        and time.monotonic() - self._ok_since >= 2
                     ):
                         self._ok_fired = True
                         self.ok_confirmed.emit()
@@ -193,7 +203,6 @@ class ProcessingWorker(QThread):
         mode: str,
         params: DIPParams,
         predictor: SVMPredictor,
-        comparator: CharacterComparator,
         dictionary: JapaneseDictionary,
         selected_char: Optional[str] = None,
         parent=None,
@@ -203,7 +212,6 @@ class ProcessingWorker(QThread):
         self.mode = mode
         self.params = params
         self.predictor = predictor
-        self.comparator = comparator
         self.dictionary = dictionary
         self.selected_char = selected_char
 
@@ -224,10 +232,6 @@ class ProcessingWorker(QThread):
             chosen = self.selected_char or (
                 preds[0].char if preds else None
             )
-            cmp_res = (
-                self.comparator.compare(dip.normalized, chosen)
-                if chosen else None
-            )
             entry = self.dictionary.lookup(chosen) if chosen else None
 
             self.done.emit({
@@ -235,7 +239,6 @@ class ProcessingWorker(QThread):
                 "feat": feat,
                 "preds": preds,
                 "chosen": chosen,
-                "cmp": cmp_res,
                 "entry": entry,
                 "warning": warning,
             })
@@ -426,7 +429,36 @@ class MainWindow(QMainWindow):
         )
         self.cam.ok_confirmed.connect(self._on_confirm)
         self.cam.recognition_requested.connect(self._on_recognize)
+        self.cam.clear_requested.connect(self._on_clear)
         self.cam.start()
+
+    def _open_practice(self) -> None:
+        self._open_child(lambda: PracticeDialog(
+            self.cam, self.comparator, self._snapshot,
+            self.mode_cb.currentData(), self))
+
+    def _open_quiz(self) -> None:
+        self._open_child(lambda: QuizDialog(
+            self.cam, self.comparator, self.predictor, self.dictionary,
+            self._snapshot, self.mode_cb.currentData(), self))
+
+    def _open_child(self, make_dialog) -> None:
+        # Tạm ngắt để nắm tay / OK không kích hoạt form chính
+        self.cam.recognition_requested.disconnect(self._on_recognize)
+        self.cam.ok_confirmed.disconnect(self._on_confirm)
+        self.cam.clear_requested.disconnect(self._on_clear)
+        self._on_clear()
+        try:
+            dlg = make_dialog()
+            self.hide()
+            dlg.exec_()
+            dlg.deleteLater()
+        finally:
+            self.cam.recognition_requested.connect(self._on_recognize)
+            self.cam.ok_confirmed.connect(self._on_confirm)
+            self.cam.clear_requested.connect(self._on_clear)
+            self._on_clear()
+            self.show()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -698,6 +730,19 @@ class MainWindow(QMainWindow):
             btns.addWidget(b)
 
         fl.addRow(btns)
+
+        b_practice = QPushButton("📝 Luyện viết")
+        b_practice.clicked.connect(self._open_practice)
+        fl.addRow(b_practice)
+
+        b_quiz = QPushButton("🎯 Kiểm tra")
+        b_quiz.clicked.connect(self._open_quiz)
+
+        study = QHBoxLayout()
+        study.addWidget(b_practice)
+        study.addWidget(b_quiz)
+        fl.addRow(study)
+
         left.addWidget(ctrl_box)
 
         member_box = QGroupBox("THÀNH VIÊN THỰC HIỆN")
@@ -759,33 +804,7 @@ class MainWindow(QMainWindow):
         )
         right.addWidget(self.warn_lbl)
 
-        cmp_box = QGroupBox(
-            "Đối chiếu chữ chuẩn (AND / XOR / Overlay & IoU)"
-        )
-        cml = QVBoxLayout(cmp_box)
-        row = QHBoxLayout()
-
-        self.tmpl_lbl = self._small_box("Chuẩn")
-        self.and_lbl = self._small_box("AND")
-        self.xor_lbl = self._small_box("XOR")
-        self.ov_lbl = self._small_box("Overlay")
-
-        for w in (
-            self.tmpl_lbl, self.and_lbl,
-            self.xor_lbl, self.ov_lbl,
-        ):
-            row.addWidget(w)
-
-        cml.addLayout(row)
-
-        self.iou_lbl = QLabel(
-            "IoU: -- | Xanh lá: trùng • Đỏ: thừa • Xanh dương: thiếu"
-        )
-        self.iou_lbl.setStyleSheet("font-size:11px;")
-        cml.addWidget(self.iou_lbl)
-        right.addWidget(cmp_box)
-
-        dict_box = QGroupBox("Từ điển offline (japanese_dict.json)")
+        dict_box = QGroupBox("Từ điển")
         dl = QVBoxLayout(dict_box)
         self.dict_box = QTextEdit()
         self.dict_box.setReadOnly(True)
@@ -807,16 +826,6 @@ class MainWindow(QMainWindow):
         root.addLayout(right, 3)
 
         root.setSpacing(10)
-
-    def _small_box(self, text: str) -> QLabel:
-        l = QLabel(text)
-        l.setFixedSize(94, 94)
-        l.setAlignment(Qt.AlignCenter)
-        l.setStyleSheet(
-            "background:#111; border:1px solid #444; "
-            "font-size:10px; color:#888;"
-        )
-        return l
 
     # ==================== XỬ LÝ SỰ KIỆN ====================
 
@@ -887,7 +896,6 @@ class MainWindow(QMainWindow):
             self.rec_mode,
             self.inspector.current_params(),
             self.predictor,
-            self.comparator,
             self.dictionary,
             chosen,
             parent=self,
@@ -921,21 +929,6 @@ class MainWindow(QMainWindow):
 
         if not res["preds"]:
             self.result_lbl.setText("Không nhận dạng được")
-
-        if res["cmp"]:
-            c = res["cmp"]
-            self.tmpl_lbl.setPixmap(
-                to_pixmap(c.template_img, 94, 94)
-            )
-            self.and_lbl.setPixmap(to_pixmap(c.and_img, 94, 94))
-            self.xor_lbl.setPixmap(to_pixmap(c.xor_img, 94, 94))
-            self.ov_lbl.setPixmap(
-                to_pixmap(c.overlay_bgr, 94, 94)
-            )
-            self.iou_lbl.setText(
-                f"Ký tự: {c.char} | IoU: {c.iou * 100:.1f}% "
-                f"| Font: {c.font_name}"
-            )
 
         if res["entry"]:
             e = res["entry"]

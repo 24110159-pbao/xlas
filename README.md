@@ -25,6 +25,7 @@ Yêu cầu máy có webcam.
 | Giơ ngón trỏ, gập ngón giữa | Vẽ |
 | Giơ ngón trỏ và ngón giữa | Di chuyển |
 | Giơ ngón cái, gập ngón trỏ và giữa | Tẩy |
+| Giơ ngón cái và ngón út, gập ba ngón giữa | Xóa bảng vẽ |
 | Chạm ngón cái vào ngón trỏ, giơ ba ngón còn lại | OK: ghi chữ |
 
 ## Cách dùng

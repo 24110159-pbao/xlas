@@ -51,6 +51,7 @@ class GestureState(str, Enum):
     DRAWING = "DRAWING"
     MOVING = "MOVING"
     ERASING = "ERASING"
+    CLEAR = "CLEAR"
     FIST = "FIST"
     STOP = "STOP"
 
@@ -135,6 +136,8 @@ def fingers_up(pts, prev=None) -> List[bool]:
 
 def classify_gesture(fingers: Sequence[bool], enable_eraser: bool = True) -> GestureState:
     thumb_up, index_up, middle_up = bool(fingers[0]), bool(fingers[1]), bool(fingers[2])
+    if thumb_up and bool(fingers[4]) and not any(fingers[1:4]):
+        return GestureState.CLEAR
     if not any(fingers):
         return GestureState.FIST
     if index_up and not middle_up:
