@@ -26,7 +26,7 @@ from board import (
     draw_hand_landmarks,
 )
 from config import (
-    DEFAULT_BRUSH_SIZE, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE,
+    DEFAULT_BRUSH_SIZE, MAX_BRUSH_SIZE, MAX_JUMP_PX, MIN_BRUSH_SIZE,
     MODES, STROKE_COLORS,
 )
 from dip_features import (
@@ -59,10 +59,21 @@ class CameraWorker(QThread):
         self._running = False
         self.canvas = DrawingCanvas()
         self.ema = EMAFilter()
+        self._jumps = 0
         self._prev_state = GestureState.NO_HAND
         self.enable_eraser = True
         self._ok_since = None
         self._ok_fired = False
+
+    def _smooth(self, point):
+        if self.ema.distance(*point) > MAX_JUMP_PX:
+            self._jumps += 1
+            if self._jumps < 3:          # nhiễu 1-2 frame: bỏ qua
+                return None
+            self.canvas.end_stroke()     # tay đã sang chỗ khác: nét mới
+            self.ema.reset()
+        self._jumps = 0
+        return self.ema.update(*point)
 
     def stop(self) -> None:
         self._running = False
@@ -86,6 +97,7 @@ class CameraWorker(QThread):
 
             while self._running:
                 ok, frame = cam.read()
+
                 if not ok or frame is None:
                     self.error_occurred.emit(
                         "Không đọc được khung hình từ webcam."
@@ -97,6 +109,7 @@ class CameraWorker(QThread):
                 cursor = None
 
                 state = hand.state if hand else GestureState.NO_HAND
+                raw_state = hand.raw_state if hand else GestureState.NO_HAND
 
                 if state != self._prev_state:
                     self.canvas.end_stroke()
@@ -105,16 +118,26 @@ class CameraWorker(QThread):
 
                 if state in (GestureState.NO_HAND, GestureState.STOP, GestureState.OK):
                     self.ema.reset()
-                else:
-                    raw = hand.thumb_tip_px if state == GestureState.ERASING else hand.index_tip_px
-                    cursor = self.ema.update(*raw)
-                    if state == GestureState.DRAWING:
+                    self.canvas.end_stroke()
+
+                elif raw_state != state:
+                    # Nhiễu hoặc mất tay thoáng qua: giữ nguyên nét và bộ lọc
+                    pass
+
+                elif state == GestureState.DRAWING:
+                    cursor = self._smooth(hand.index_tip_px)
+                    if cursor:
                         self.canvas.add_point(*cursor, "draw")
-                    elif state == GestureState.ERASING:
+
+                elif state == GestureState.ERASING:
+                    cursor = self._smooth(hand.thumb_tip_px)
+                    if cursor:
                         self.canvas.add_point(*cursor, "erase")
 
-                self._prev_state = state
+                elif state == GestureState.MOVING:
+                    cursor = self._smooth(hand.index_tip_px)
 
+                self._prev_state = state
 
                 if state == GestureState.OK:
                     if self._ok_since is None:
@@ -132,7 +155,7 @@ class CameraWorker(QThread):
                 blended = blend_canvas_bitwise(
                     frame, self.canvas.get_display_image(cursor, state)
                 )
-                if hand is not None:
+                if hand is not None and hand.landmarks_px:
                     draw_hand_landmarks(blended, hand)
 
                 self.frame_ready.emit(
@@ -224,11 +247,9 @@ class DIPInspector(QWidget):
         self.img_labels: dict[str, QLabel] = {}
 
         items = [
-            ("gray", "1. Grayscale", 0, 0),
-            ("binary", "2. Otsu", 0, 1),
-            ("union_contour", "3. Union Contour", 0, 2),
-            ("normalized", "4. 64×64 Moments", 1, 0),
-            ("hog", "5. HOG Map", 1, 1),
+            ("binary", "1. Otsu", 0, 0),
+            ("normalized", "2. Chuẩn hóa 64×64", 0, 1),
+            ("hog", "3. HOG Map", 0, 2),
         ]
 
         for key, title, r, c in items:
@@ -258,7 +279,7 @@ class DIPInspector(QWidget):
 
 
     def current_params(self) -> DIPParams:
-        return DIPParams(min_contour_area=15)
+        return DIPParams()
 
     def update_view(self, dip, feat) -> None:
         for k, img in dip.steps().items():
@@ -399,6 +420,10 @@ class MainWindow(QMainWindow):
         fl.addRow("Độ dày:", self.size_sl)
         fl.addRow("", self.eraser_ck)
 
+        self.table_ck = QCheckBox("Viết trên bàn (lật canvas)")
+        self.table_ck.toggled.connect(self._on_table_mode)
+        fl.addRow("", self.table_ck)
+
         btns = QHBoxLayout()
 
         b_undo = QPushButton("Undo")
@@ -426,7 +451,7 @@ class MainWindow(QMainWindow):
         members = QLabel(
             "1. Nguyễn Lê Phi Bảo\n"
             "2. Bùi Quý Dương\n"
-            "3. Trịnh Trần Phú Hào"
+            "3. Trịnh Văn Phú Hào"
         )
 
         members.setAlignment(Qt.AlignCenter)
@@ -550,8 +575,19 @@ class MainWindow(QMainWindow):
         self.cand_list.clear()
         self.result_lbl.setText("Chưa nhận dạng")
 
-    def _on_recognize(self) -> None:
+    def _on_table_mode(self, on: bool) -> None:
+        # Nét mảnh hơn để chữ nhỏ không bị dính
+        self.size_sl.setValue(5 if on else DEFAULT_BRUSH_SIZE)
+        self._on_clear()
+
+    def _snapshot(self) -> Optional[np.ndarray]:
         snap = self.cam.canvas.get_raw_snapshot()
+        if snap is not None and self.table_ck.isChecked():
+            snap = cv2.flip(snap, 0)  # camera đối diện người viết
+        return snap
+
+    def _on_recognize(self) -> None:
+        snap = self._snapshot()
 
         if snap is None:
             self.warn_lbl.setText("Bảng vẽ đang trống.")
@@ -653,7 +689,7 @@ class MainWindow(QMainWindow):
     # ==================== XÁC NHẬN & LƯU MẪU ====================
 
     def _on_confirm(self) -> None:
-        snap = self.cam.canvas.get_raw_snapshot()
+        snap = self._snapshot()
 
         if snap is None:
             return

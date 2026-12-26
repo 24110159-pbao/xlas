@@ -63,12 +63,15 @@ BOARD_HEIGHT = 480
 
 # MediaPipe Hand Landmarker 
 NUM_HANDS = 1
-MIN_HAND_DETECTION_CONFIDENCE = 0.8
+MIN_HAND_DETECTION_CONFIDENCE = 0.6
 MIN_HAND_PRESENCE_CONFIDENCE = 0.5
 MIN_TRACKING_CONFIDENCE = 0.5
 
 # EMA làm mượt tọa độ
-EMA_SMOOTHING = 0.7
+EMA_SMOOTHING = 0.75
+EMA_FAST = 0.2         # tay nhanh: bám sát
+EMA_SPEED_PX = 30
+MAX_JUMP_PX = 80       # xa hơn mức này coi là nhảy
 MIN_POINT_DISTANCE_PX = 2.0
 
 # Cọ vẽ & bảng màu hiển thị (BGR cho OpenCV)

@@ -21,7 +21,9 @@ from config import (
     BOARD_WIDTH,
     CAMERA_INDEX,
     DEFAULT_BRUSH_SIZE,
+    EMA_FAST,
     EMA_SMOOTHING,
+    EMA_SPEED_PX,
     ERASER_MULTIPLIER,
     HAND_MODEL_PATH,
     MAX_BRUSH_SIZE,
@@ -51,6 +53,28 @@ class GestureState(str, Enum):
     ERASING = "ERASING"
     STOP = "STOP"
 
+class GestureDebouncer:
+    """Ổn định trạng thái cử chỉ qua nhiều frame liên tiếp."""
+
+    def __init__(self, frames: int = 3) -> None:
+        self.frames = frames
+        self.count = 0
+        self.stable = GestureState.NO_HAND
+        self.candidate = GestureState.NO_HAND
+
+    def update(self, state: GestureState) -> GestureState:
+        self.count = self.count + 1 if state == self.candidate else 1
+        self.candidate = state
+
+        if self.count >= self.frames:
+            self.stable = state
+
+        return self.stable
+
+    def reset(self) -> None:
+        self.count = 0
+        self.stable = GestureState.NO_HAND
+        self.candidate = GestureState.NO_HAND
 
 class FPSCounter:
     """Đo FPS thực tế toàn vòng lặp bằng time.perf_counter()."""
@@ -73,32 +97,38 @@ class FPSCounter:
 
 
 class EMAFilter:
-    """Làm mượt tọa độ con trỏ bằng EMA, hỗ trợ reset() khi mất tay hoặc đổi cử chỉ. Công thức St =aSt-1 + (1-a)*Xt"""
+    """EMA thích ứng: S_t = a*S_(t-1) + (1-a)*X_t, a giảm khi tay đi nhanh."""
 
     def __init__(self, smoothing: float = EMA_SMOOTHING) -> None:
         self.smoothing = smoothing
         self._sx: Optional[float] = None
         self._sy: Optional[float] = None
 
+    def distance(self, x: float, y: float) -> float:
+        if self._sx is None:
+            return 0.0
+        return math.hypot(x - self._sx, y - self._sy)
+
     def update(self, x: float, y: float) -> Tuple[int, int]:
-        if self._sx is None or self._sy is None:
+        if self._sx is None:
             self._sx, self._sy = float(x), float(y)
         else:
-            a = self.smoothing
-            self._sx = a * self._sx + (1.0 - a) * float(x)
-            self._sy = a * self._sy + (1.0 - a) * float(y)
+            t = min(self.distance(x, y) / EMA_SPEED_PX, 1.0)
+            a = self.smoothing + (EMA_FAST - self.smoothing) * t
+            self._sx = a * self._sx + (1.0 - a) * x
+            self._sy = a * self._sy + (1.0 - a) * y
         return int(round(self._sx)), int(round(self._sy))
 
     def reset(self) -> None:
         self._sx = None
         self._sy = None
 
-
-def fingers_up(landmarks: Sequence, handedness: str) -> List[bool]:
-    """Kiểm tra ngón tay giơ [cái, trỏ, giữa, áp út, út] dựa trên vị trí landmarks."""
-    res = [landmarks[4].x < landmarks[3].x if handedness == "Right" else landmarks[4].x > landmarks[3].x]
-    for tip, pip in ((8, 5), (12, 9), (16, 13), (20, 17)):
-        res.append(landmarks[tip].y < landmarks[pip].y)
+def fingers_up(pts, prev=None) -> List[bool]:
+    checks = [(4, 3, 17), (8, 6, 0), (12, 10, 0), (16, 14, 0), (20, 18, 0)]
+    res = []
+    for i, (tip, pip, base) in enumerate(checks):
+        th = 1.05 if prev and prev[i] else 1.15
+        res.append(math.dist(pts[tip], pts[base]) > th * math.dist(pts[pip], pts[base]))
     return res
 
 
@@ -147,6 +177,9 @@ class WebcamCapture:
             raise RuntimeError(f"Không thể mở webcam (index={self.index}).")
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FPS, 30)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # một số driver bỏ qua
         self._cap = cap
 
     def read(self) -> Tuple[bool, Optional[np.ndarray]]:
@@ -169,11 +202,23 @@ class HandResult:
     state: GestureState
     index_tip_px: Tuple[int, int]
     thumb_tip_px: Tuple[int, int]
+    raw_state: GestureState = GestureState.NO_HAND
 
 
 def draw_hand_landmarks(frame: np.ndarray, hand: HandResult) -> None:
+    if not hand.landmarks_px or len(hand.landmarks_px) != 21:
+        return
+
     for s, e in HAND_CONNECTIONS:
-        cv2.line(frame, hand.landmarks_px[s], hand.landmarks_px[e], (180, 180, 0), 1, cv2.LINE_AA)
+        cv2.line(
+            frame,
+            hand.landmarks_px[s],
+            hand.landmarks_px[e],
+            (180, 180, 0),
+            1,
+            cv2.LINE_AA
+        )
+
     for pt in hand.landmarks_px:
         cv2.circle(frame, pt, 3, (0, 255, 255), -1)
 
@@ -186,8 +231,10 @@ class HandTracker:
         if not path.exists():
             raise FileNotFoundError(f"Không tìm thấy model MediaPipe: {path}")
         self.enable_eraser = enable_eraser
+        self.debouncer = GestureDebouncer(frames=3)
         self._start = time.monotonic()
         self._last_ts = -1
+        self._prev_fingers = None
 
         opts = vision.HandLandmarkerOptions(
             base_options=python.BaseOptions(model_asset_path=str(path)),
@@ -202,26 +249,68 @@ class HandTracker:
     def detect(self, frame_bgr: np.ndarray) -> Optional[HandResult]:
         if self._detector is None:
             return None
+
         ts = int((time.monotonic() - self._start) * 1000)
+
         if ts <= self._last_ts:
             ts = self._last_ts + 1
+
         self._last_ts = ts
 
         h, w = frame_bgr.shape[:2]
+
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        res = self._detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
+
+        res = self._detector.detect_for_video(
+            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb),
+            ts
+        )
+
+        # Không phát hiện tay
         if not res.hand_landmarks:
-            return None
+            state = self.debouncer.update(GestureState.NO_HAND)
+
+            return HandResult(
+                landmarks_px=[],
+                state=state,
+                index_tip_px=(0, 0),
+                thumb_tip_px=(0, 0),
+                raw_state=GestureState.NO_HAND
+            )
 
         lms = res.hand_landmarks[0]
-        handedness = res.handedness[0][0].category_name if (res.handedness and res.handedness[0]) else "Right"
-        pts = [(int(np.clip(round(lm.x * (w - 1)), 0, w - 1)), int(np.clip(round(lm.y * (h - 1)), 0, h - 1))) for lm in lms]
-        fingers = fingers_up(lms, handedness)
+
+        pts = [
+            (
+                int(np.clip(round(lm.x * (w - 1)), 0, w - 1)),
+                int(np.clip(round(lm.y * (h - 1)), 0, h - 1))
+            )
+            for lm in lms
+        ]
+
+        # Nhận diện ngón tay bằng khoảng cách
+        fingers = fingers_up(pts, self._prev_fingers)
+        self._prev_fingers = fingers
+
+        # Phân loại cử chỉ thô
         if is_ok_sign(pts, fingers):
-            state = GestureState.OK
+            raw_state = GestureState.OK
         else:
-            state = classify_gesture(fingers, enable_eraser=self.enable_eraser)
-        return HandResult(landmarks_px=pts, state=state, index_tip_px=pts[8], thumb_tip_px=pts[4])
+            raw_state = classify_gesture(
+                fingers,
+                enable_eraser=self.enable_eraser
+            )
+
+        # Lọc trạng thái qua 3 frame
+        stable_state = self.debouncer.update(raw_state)
+
+        return HandResult(
+            landmarks_px=pts,
+            state=stable_state,
+            index_tip_px=pts[8],
+            thumb_tip_px=pts[4],
+            raw_state=raw_state
+        )
 
     def close(self) -> None:
         if self._detector is not None:
@@ -307,6 +396,7 @@ class DrawingCanvas:
             last = self._active.points[-1]
             if math.hypot(pt[0] - last[0], pt[1] - last[1]) < MIN_POINT_DISTANCE_PX:
                 return
+
             self._active.points.append(pt)
             self._paint(self._active, last, pt)
 

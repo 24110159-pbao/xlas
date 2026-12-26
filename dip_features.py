@@ -18,88 +18,54 @@ from config import DICT_PATH, FONT_CANDIDATES, NORMALIZED_SIZE
 
 @dataclass
 class DIPParams:
-    min_contour_area: int = 15
-    padding_ratio: float = 0.14
+    padding_ratio: float = 0.12
     output_size: int = NORMALIZED_SIZE
 
 @dataclass
 class DIPResult:
-    gray: np.ndarray
     binary: np.ndarray
-    union_contour: np.ndarray
     normalized: np.ndarray
 
-    def steps(self) -> Dict[str, np.ndarray]:
-        return {
-            "gray": self.gray,
-            "binary": self.binary,
-            "union_contour": self.union_contour,
-            "normalized": self.normalized,
-        }
+    def steps(self):
+        return {"binary": self.binary, "normalized": self.normalized}
 
 
-def _odd(n: int) -> int:
-    val = max(1, int(n))
-    return val if val % 2 == 1 else val + 1
-
-
-def normalize_64x64(binary_img: np.ndarray, size: int = NORMALIZED_SIZE, padding_ratio: float = 0.14) -> np.ndarray:
-    """Đưa về khung vuông size x size giữ tỉ lệ và căn trọng tâm bằng Image Moments."""
+def normalize_64x64(binary_img, size=NORMALIZED_SIZE, padding_ratio=0.12, stroke=4):
     ys, xs = np.where(binary_img > 0)
     if len(xs) == 0:
-        return np.zeros((size, size), dtype=np.uint8)
+        return np.zeros((size, size), np.uint8)
+    crop = binary_img[ys.min():ys.max()+1, xs.min():xs.max()+1]
+    h, w = crop.shape
+    s = size * (1 - 2 * padding_ratio) / max(h, w)
+    nw, nh = max(1, round(w * s)), max(1, round(h * s))
 
-    crop = binary_img[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
-    ch, cw = crop.shape[:2]
-    usable = max(8, int(round(size * (1.0 - 2.0 * padding_ratio))))
-    scale = usable / float(max(ch, cw))
-    nw, nh = max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))
+    k, S = 4, size * 4                      # xử lý ở 256x256 cho nét mượt
+    r = cv2.resize(crop, (nw*k, nh*k), interpolation=cv2.INTER_LINEAR)
+    _, r = cv2.threshold(r, 127, 255, cv2.THRESH_BINARY)
+    canvas = np.zeros((S, S), np.uint8)
+    y0, x0 = (S - nh*k) // 2, (S - nw*k) // 2
+    canvas[y0:y0+nh*k, x0:x0+nw*k] = r
 
-    resized = cv2.resize(crop, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
-    canvas = np.zeros((size, size), dtype=np.uint8)
-    canvas[(size - nh) // 2 : (size - nh) // 2 + nh, (size - nw) // 2 : (size - nw) // 2 + nw] = resized
+    sk = cv2.ximgproc.thinning(canvas)      # làm mảnh về xương
+    sk = cv2.dilate(sk, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (stroke*k+1,)*2))
 
-    m = cv2.moments(canvas, binaryImage=True)
-    if m["m00"] > 0:
-        dx = (size / 2.0) - (m["m10"] / m["m00"])
-        dy = (size / 2.0) - (m["m01"] / m["m00"])
-        canvas = cv2.warpAffine(canvas, np.float32([[1, 0, dx], [0, 1, dy]]), (size, size), borderValue=0)
+    m = cv2.moments(sk, binaryImage=True)   # căn trọng tâm, không để mất nét
+    bx, by, bw, bh = cv2.boundingRect(sk)
+    dx = float(np.clip(S/2 - m["m10"]/m["m00"], -bx, S-bx-bw))
+    dy = float(np.clip(S/2 - m["m01"]/m["m00"], -by, S-by-bh))
+    sk = cv2.warpAffine(sk, np.float32([[1, 0, dx], [0, 1, dy]]), (S, S))
 
-    _, out = cv2.threshold(canvas, 64, 255, cv2.THRESH_BINARY)
-    return out
+    out = cv2.resize(sk, (size, size), interpolation=cv2.INTER_AREA)
+    return cv2.threshold(out, 96, 255, cv2.THRESH_BINARY)[1]
 
-def run_dip_pipeline(image: np.ndarray, params: Optional[DIPParams] = None) -> DIPResult:
-    """Grayscale -> Otsu -> Union Contour -> 64x64."""
+def run_dip_pipeline(image, params=None):
     p = params or DIPParams()
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image.copy()
-
-    binary = np.zeros_like(gray) if np.max(gray) == np.min(gray) else cv2.threshold(
-        gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
-    )[1]
-
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    valid = [c for c in contours if cv2.contourArea(c) >= p.min_contour_area]
-    vis = cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)
-
-    if valid:
-        mask = np.zeros_like(binary)
-        cv2.drawContours(mask, valid, -1, 255, cv2.FILLED)
-        boxes = [cv2.boundingRect(c) for c in valid]
-
-        for x, y, w, h in boxes:
-            cv2.rectangle(vis, (x, y), (x+w, y+h), (255, 180, 0), 1)
-
-        ux, uy = min(b[0] for b in boxes), min(b[1] for b in boxes)
-        uw = max(b[0]+b[2] for b in boxes) - ux
-        uh = max(b[1]+b[3] for b in boxes) - uy
-
-        cv2.rectangle(vis, (ux, uy), (ux+uw, uy+uh), (0, 255, 0), 2)
-        cleaned = cv2.bitwise_and(binary, mask)
-        normalized = normalize_64x64(cleaned[uy:uy+uh, ux:ux+uw], p.output_size, p.padding_ratio)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    if gray.max() == gray.min():
+        binary = np.zeros_like(gray)
     else:
-        normalized = np.zeros((p.output_size, p.output_size), dtype=np.uint8)
-
-    return DIPResult(gray, binary, vis, normalized)
+        binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
+    return DIPResult(binary, normalize_64x64(binary, p.output_size, p.padding_ratio))
 
 
 # ==================== 2. TRÍCH XUẤT ĐẶC TRƯNG ====================
@@ -122,7 +88,6 @@ _HOG_DESC = cv2.HOGDescriptor(
 
 
 def _draw_hog_map(img: np.ndarray, cell_size: int = 8, nbins: int = 9) -> np.ndarray:
-    """Vẽ bản đồ hướng gradient (HOG) theo từng cell bằng OpenCV + NumPy."""
     f = img.astype(np.float32)
     gx = cv2.Sobel(f, cv2.CV_32F, 1, 0, ksize=1)
     gy = cv2.Sobel(f, cv2.CV_32F, 0, 1, ksize=1)
@@ -159,7 +124,6 @@ def _draw_hog_map(img: np.ndarray, cell_size: int = 8, nbins: int = 9) -> np.nda
 
 
 def extract_features(normalized_img: np.ndarray, visualize: bool = True) -> FeatureResult:
-    """Kết hợp HOG OpenCV (1764) + Hu Moments (7) + Projection Histogram (64+64) = 1899 chiều."""
     img = normalized_img if normalized_img.ndim == 2 else cv2.cvtColor(normalized_img, cv2.COLOR_BGR2GRAY)
     hog_input = img if img.shape == (64, 64) else cv2.resize(img, (64, 64), interpolation=cv2.INTER_AREA)
 

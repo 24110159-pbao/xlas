@@ -72,7 +72,7 @@ def _load_dataset(dataset_dir: Path) -> Tuple[List[np.ndarray], List[str]]:
         raise FileNotFoundError(f"Không tìm thấy thư mục dataset: {dataset_dir}")
 
     exts = {".png", ".jpg", ".jpeg", ".bmp"}
-    params = DIPParams(min_contour_area=5, output_size=NORMALIZED_SIZE)
+    params = DIPParams(output_size=NORMALIZED_SIZE)
     images, labels = [], []
 
     for cdir in sorted(p for p in dataset_dir.iterdir() if p.is_dir()):
