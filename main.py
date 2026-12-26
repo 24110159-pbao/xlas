@@ -17,7 +17,7 @@ from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QMainWindow, QPushButton, QSlider, QTextEdit, QVBoxLayout, QWidget,
+    QMainWindow, QPushButton, QSlider, QTextEdit, QVBoxLayout, QWidget,QButtonGroup, QRadioButton,
 )
 
 from board import (
@@ -236,77 +236,154 @@ class ProcessingWorker(QThread):
 
 # ==================== 3. DIP INSPECTOR ====================
 
+
+# ==================== 3. DIP INSPECTOR ====================
+
 class DIPInspector(QWidget):
     def __init__(self) -> None:
         super().__init__()
+
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 4, 4, 4)
+        root.setSpacing(8)
 
-        grid_box = QGroupBox("DIP Inspector – Các bước xử lý ảnh & HOG")
+        # ===== 1. DIP INSPECTOR =====
+        grid_box = QGroupBox(
+            "DIP Inspector – Các bước xử lý ảnh & HOG"
+        )
+
         grid = QGridLayout(grid_box)
+        grid.setContentsMargins(10, 18, 10, 10)
+        grid.setHorizontalSpacing(15)
+        grid.setVerticalSpacing(5)
+
         self.img_labels: dict[str, QLabel] = {}
 
         items = [
-            ("binary", "1. Otsu", 0, 0),
-            ("normalized", "2. Chuẩn hóa 64×64", 0, 1),
-            ("hog", "3. HOG Map", 0, 2),
+            ("binary", "Otsu"),
+            ("normalized", "Chuẩn hóa 64×64"),
+            ("hog", "HOG Map"),
         ]
 
-        for key, title, r, c in items:
-            cell = QVBoxLayout()
+        for col, (key, title) in enumerate(items):
+
+            # Ảnh
             lbl = QLabel()
             lbl.setFixedSize(124, 124)
             lbl.setAlignment(Qt.AlignCenter)
-            lbl.setStyleSheet("background:#111; border:1px solid #444;")
+            lbl.setStyleSheet("""
+                background-color: #111;
+                border: 1px solid #444;
+            """)
+
+            # Chú thích
             cap = QLabel(title)
-            cap.setAlignment(Qt.AlignCenter)
-            cap.setStyleSheet("font-size:11px;")
-            cell.addWidget(lbl)
-            cell.addWidget(cap)
-            grid.addLayout(cell, r, c)
+            cap.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+            cap.setFixedHeight(25)
+            cap.setStyleSheet("""
+                font-size: 11px;
+                color: black;
+                padding-top: 3px;
+            """)
+
+            # Đưa ảnh và chú thích vào cùng một cột
+            grid.addWidget(
+                lbl, 0, col,
+                alignment=Qt.AlignHCenter | Qt.AlignTop
+            )
+
+            grid.addWidget(
+                cap, 1, col,
+                alignment=Qt.AlignHCenter | Qt.AlignTop
+            )
+
             self.img_labels[key] = lbl
 
-        root.addWidget(grid_box)
+        grid.setRowStretch(2, 1)
 
-        hist_box = QGroupBox("Projection Histogram (Ngang / Dọc)")
+        # Giới hạn chiều cao khung DIP
+        grid_box.setMaximumHeight(205)
+        grid_box.setMinimumHeight(190)
+
+        root.addWidget(grid_box, 0)
+
+        # ===== 2. PROJECTION HISTOGRAM =====
+        hist_box = QGroupBox(
+            "Projection Histogram (Ngang / Dọc)"
+        )
+
         hl = QVBoxLayout(hist_box)
-        self.fig = Figure(figsize=(4.2, 1.8), facecolor="#1e1e1e")
+        hl.setContentsMargins(8, 12, 8, 8)
+
+        self.fig = Figure(
+            figsize=(4.2, 3.5),
+            facecolor="#FFFFFF"
+        )
+
         self.plot_canvas = FigureCanvas(self.fig)
+
         self.ax_h = self.fig.add_subplot(1, 2, 1)
         self.ax_v = self.fig.add_subplot(1, 2, 2)
-        hl.addWidget(self.plot_canvas)
-        root.addWidget(hist_box)
 
+        hl.addWidget(self.plot_canvas)
+
+        # Cho biểu đồ sử dụng toàn bộ không gian còn lại
+        root.addWidget(hist_box, 1)
 
     def current_params(self) -> DIPParams:
         return DIPParams()
 
     def update_view(self, dip, feat) -> None:
+
+        # Cập nhật ba ảnh xử lý
         for k, img in dip.steps().items():
-            self.img_labels[k].setPixmap(to_pixmap(img, 124, 124))
+            self.img_labels[k].setPixmap(
+                to_pixmap(img, 124, 124)
+            )
 
         self.img_labels["hog"].setPixmap(
             to_pixmap(feat.hog_image, 124, 124)
         )
 
+        # Cập nhật biểu đồ
         for ax, title in (
             (self.ax_h, "Chiếu ngang"),
             (self.ax_v, "Chiếu dọc"),
         ):
             ax.clear()
-            ax.set_facecolor("#141414")
-            ax.set_title(title, color="#ddd", fontsize=9)
-            ax.tick_params(colors="#aaa", labelsize=7)
+            ax.set_facecolor("#F8FAFD")
+            ax.set_title(
+                title,
+                color="#245B91",
+                fontsize=10,
+                fontweight="bold"
+            )
+            ax.tick_params(
+                colors="#53677F",
+                labelsize=8
+            )
 
+            for spine in ax.spines.values():
+                spine.set_color("#DCE5F0")
+        # Histogram ngang
         self.ax_h.barh(
-            np.arange(len(feat.proj_h)), feat.proj_h, color="#34d399"
+            np.arange(len(feat.proj_h)),
+            feat.proj_h,
+            color="#34d399"
         )
+
         self.ax_h.invert_yaxis()
+
+        # Histogram dọc
         self.ax_v.bar(
-            np.arange(len(feat.proj_v)), feat.proj_v, color="#60a5fa"
+            np.arange(len(feat.proj_v)),
+            feat.proj_v,
+            color="#60a5fa"
         )
+
         self.fig.tight_layout(pad=1.0)
         self.plot_canvas.draw_idle()
+
 
 
 # ==================== 4. MAIN WINDOW ====================
@@ -342,8 +419,157 @@ class MainWindow(QMainWindow):
 
     def _build_ui(self) -> None:
         central = QWidget()
-        self.setCentralWidget(central)
+        central.setStyleSheet("""
+            /* Toàn bộ cửa sổ */
+            QMainWindow, QWidget {
+                background-color: #F4F7FB;
+                color: #26364A;
+                font-family: "Segoe UI";
+                font-size: 10pt;
+            }
 
+            /* Tiêu đề nhóm */
+            QGroupBox {
+                background-color: #FFFFFF;
+                border: 1px solid #DCE5F0;
+                border-radius: 9px;
+                margin-top: 13px;
+                padding: 12px 7px 7px 7px;
+                font-weight: bold;
+                color: #245B91;
+            }
+
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 12px;
+                padding: 0 5px;
+                background-color: #F4F7FB;
+            }
+
+            /* Tiêu đề ứng dụng */
+            QLabel {
+                color: #26364A;
+            }
+
+            /* ComboBox */
+            QComboBox {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD8E8;
+                border-radius: 5px;
+                padding: 5px 8px;
+                min-height: 23px;
+            }
+
+            QComboBox:hover {
+                border: 1px solid #5595D6;
+            }
+
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: #26364A;
+                selection-background-color: #DCEBFA;
+                selection-color: #245B91;
+            }
+
+            /* Nút bấm */
+            QPushButton {
+                background-color: #E7EFF8;
+                color: #245B91;
+                border: 1px solid #C9D9EB;
+                border-radius: 6px;
+                padding: 6px 12px;
+            }
+
+            QPushButton:hover {
+                background-color: #D6E7F8;
+                border-color: #5595D6;
+            }
+
+            QPushButton:pressed {
+                background-color: #BDD8F3;
+            }
+
+            /* Danh sách kết quả */
+            QListWidget {
+                background-color: #FFFFFF;
+                border: 1px solid #D6E0EC;
+                border-radius: 5px;
+                padding: 3px;
+                outline: none;
+            }
+
+            QListWidget::item {
+                padding: 5px;
+                border-radius: 3px;
+            }
+
+            QListWidget::item:selected {
+                background-color: #DCEBFA;
+                color: #245B91;
+            }
+
+            QListWidget::item:hover {
+                background-color: #EEF5FC;
+            }
+
+            /* TextEdit */
+            QTextEdit {
+                background-color: #FFFFFF;
+                color: #26364A;
+                border: 1px solid #D6E0EC;
+                border-radius: 5px;
+                padding: 7px;
+                selection-background-color: #BBD9F7;
+            }
+
+            /* Slider */
+            QSlider::groove:horizontal {
+                height: 5px;
+                background: #DCE5F0;
+                border-radius: 2px;
+            }
+
+            QSlider::handle:horizontal {
+                background: #3978C5;
+                width: 14px;
+                margin: -5px 0;
+                border-radius: 7px;
+            }
+
+            QSlider::handle:horizontal:hover {
+                background: #245B91;
+            }
+
+            /* Checkbox và Radio */
+            QCheckBox, QRadioButton {
+                spacing: 6px;
+                color: #34465C;
+            }
+
+            /* Scrollbar */
+            QScrollBar:vertical {
+                background: #F4F7FB;
+                width: 10px;
+                margin: 0;
+            }
+
+            QScrollBar::handle:vertical {
+                background: #C4D3E4;
+                border-radius: 5px;
+                min-height: 25px;
+            }
+
+            QScrollBar::handle:vertical:hover {
+                background: #8EADCE;
+            }
+
+            QScrollBar::add-line:vertical,
+            QScrollBar::sub-line:vertical {
+                height: 0px;
+            }
+        """)
+        self.setCentralWidget(central)
+        
         main_layout = QVBoxLayout(central)
 
         # Tiêu đề chung toàn màn hình
@@ -420,10 +646,28 @@ class MainWindow(QMainWindow):
         fl.addRow("Độ dày:", self.size_sl)
         fl.addRow("", self.eraser_ck)
 
-        self.table_ck = QCheckBox("Viết trên bàn (lật canvas)")
-        self.table_ck.toggled.connect(self._on_table_mode)
-        fl.addRow("", self.table_ck)
+        # Chế độ viết
+        self.table_mode_group = QButtonGroup(self)
 
+        self.air_radio = QRadioButton("✋ Viết trên không")
+        self.table_radio = QRadioButton("✏️ Viết trên bàn")
+
+        self.air_radio.setChecked(True)
+
+        self.table_mode_group.addButton(self.air_radio, 0)
+        self.table_mode_group.addButton(self.table_radio, 1)
+
+        mode_layout = QHBoxLayout()
+        mode_layout.addWidget(self.air_radio)
+        mode_layout.addWidget(self.table_radio)
+
+        fl.addRow("Chế độ viết:", mode_layout)
+
+        self.table_mode_group.idClicked.connect(
+            self._on_writing_mode_changed
+        )
+
+        self.table_mode = False
         btns = QHBoxLayout()
 
         b_undo = QPushButton("Undo")
@@ -477,10 +721,15 @@ class MainWindow(QMainWindow):
         self.result_lbl = QLabel("Chưa nhận dạng")
         self.result_lbl.setAlignment(Qt.AlignCenter)
         self.result_lbl.setMinimumHeight(54)
-        self.result_lbl.setStyleSheet(
-            "font-size:22px; font-weight:bold; background:#064e3b; "
-            "color:white; border-radius:6px;"
-        )
+        self.result_lbl.setStyleSheet("""
+            font-size: 23px;
+            font-weight: bold;
+            background-color: #DDF3E8;
+            color: #08764D;
+            border: 1px solid #B9E5D0;
+            border-radius: 8px;
+            padding: 8px;
+        """)
         rl.addWidget(self.result_lbl)
 
         self.cand_list = QListWidget()
@@ -546,6 +795,8 @@ class MainWindow(QMainWindow):
         root.addWidget(self.inspector, 4)
         root.addLayout(right, 3)
 
+        root.setSpacing(10)
+
     def _small_box(self, text: str) -> QLabel:
         l = QLabel(text)
         l.setFixedSize(94, 94)
@@ -575,15 +826,30 @@ class MainWindow(QMainWindow):
         self.cand_list.clear()
         self.result_lbl.setText("Chưa nhận dạng")
 
-    def _on_table_mode(self, on: bool) -> None:
-        # Nét mảnh hơn để chữ nhỏ không bị dính
-        self.size_sl.setValue(5 if on else DEFAULT_BRUSH_SIZE)
+    def _on_writing_mode_changed(self, mode_id: int) -> None:
+
+        self.table_mode = mode_id == 1
+
+        if self.table_mode:
+            self.size_sl.setValue(5)
+            self.warn_lbl.setText(
+                "Đã chuyển sang chế độ viết trên bàn."
+            )
+        else:
+            self.size_sl.setValue(DEFAULT_BRUSH_SIZE)
+            self.warn_lbl.setText(
+                "Đã chuyển sang chế độ viết trên không."
+            )
+
         self._on_clear()
 
     def _snapshot(self) -> Optional[np.ndarray]:
+
         snap = self.cam.canvas.get_raw_snapshot()
-        if snap is not None and self.table_ck.isChecked():
-            snap = cv2.flip(snap, 0)  # camera đối diện người viết
+
+        if snap is not None and self.table_mode:
+            snap = cv2.flip(snap, 0)
+
         return snap
 
     def _on_recognize(self) -> None:
